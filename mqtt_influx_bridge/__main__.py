@@ -7,6 +7,7 @@ stops the source, flushes the sinks and logs the totals.
 
 import argparse
 import logging
+import logging.handlers
 import signal
 import sys
 import threading
@@ -22,6 +23,7 @@ from .source import MqttSource
 REPORT_INTERVAL_S = 3600
 LOG_FORMAT = "%(asctime)s %(levelname)s %(name)s: %(message)s"
 LOG_FILE = "mqtt_influx_bridge.log"
+LOG_BACKUPS = 30  # rotated daily at midnight, so 30 days of history
 
 log = logging.getLogger("mqtt_influx_bridge")
 
@@ -56,7 +58,9 @@ def main(argv: list[str] | None = None) -> int:
     if config.log_dir:
         try:
             Path(config.log_dir).mkdir(parents=True, exist_ok=True)
-            handler = logging.FileHandler(Path(config.log_dir) / LOG_FILE)
+            handler = logging.handlers.TimedRotatingFileHandler(
+                Path(config.log_dir) / LOG_FILE, when="midnight", backupCount=LOG_BACKUPS
+            )
         except OSError as e:
             log.error("log_dir: %s", e)
             return 1

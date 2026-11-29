@@ -11,6 +11,7 @@ log_level = "INFO"
 
 # Optional. If set, logs also go to <log_dir>/mqtt_influx_bridge.log (the
 # directory is created if missing); stdout logging stays on either way.
+# A new file is started at midnight; the last 30 are kept.
 # log_dir = "/root/logs"
 
 [mqtt]
