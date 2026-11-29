@@ -49,6 +49,7 @@ class AppConfig:
     influx: InfluxWriteConfig
     sensors: tuple[SensorSpec, ...]
     log_level: str = "INFO"
+    log_dir: str | None = None
 
 def unknown_keys(keys_config:Set[str], keys_dataclass: Set[str]) -> Set[str]:
     return keys_config - keys_dataclass
@@ -145,7 +146,7 @@ def build_config(raw: Mapping, env: Mapping[str, str]) -> AppConfig:
 
     Every problem is a ConfigError naming the field (and the sensor, if any).
     """
-    valid = {"mqtt", "influx", "sensor", "log_level"}
+    valid = {"mqtt", "influx", "sensor", "log_level", "log_dir"}
     if unknown := unknown_keys(raw.keys(), valid):
         raise ConfigError(f"unknown top-level key(s) {sorted(unknown)}, valid: {sorted(valid)}")
 
@@ -170,7 +171,12 @@ def build_config(raw: Mapping, env: Mapping[str, str]) -> AppConfig:
     if log_level not in VALID_LOG_LEVELS:
         raise ConfigError(f"unknown log_level {log_level!r}, valid: {list(VALID_LOG_LEVELS)}")
 
-    return AppConfig(mqtt, influx, sensors, log_level)
+    # log_dir, optional: also log to a file in this directory
+    log_dir = raw.get("log_dir")
+    if log_dir is not None and (not isinstance(log_dir, str) or not log_dir):
+        raise ConfigError(f"log_dir must be a non-empty string, got {log_dir!r}")
+
+    return AppConfig(mqtt, influx, sensors, log_level, log_dir)
 
 
 def load_config(path: str | Path, env_file: str | Path | None = None) -> AppConfig:

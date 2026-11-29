@@ -11,6 +11,7 @@ import signal
 import sys
 import threading
 from dataclasses import replace
+from pathlib import Path
 
 from .bridge import Counters, Router, handle
 from .config import load_config
@@ -19,6 +20,8 @@ from .sinks import InfluxSink, StdoutSink
 from .source import MqttSource
 
 REPORT_INTERVAL_S = 3600
+LOG_FORMAT = "%(asctime)s %(levelname)s %(name)s: %(message)s"
+LOG_FILE = "mqtt_influx_bridge.log"
 
 log = logging.getLogger("mqtt_influx_bridge")
 
@@ -37,7 +40,7 @@ def main(argv: list[str] | None = None) -> int:
     # stdout, so journald captures it; --debug is in effect before the config loads
     logging.basicConfig(
         level=logging.DEBUG if args.debug else logging.INFO,
-        format="%(asctime)s %(levelname)s %(name)s: %(message)s",
+        format=LOG_FORMAT,
         stream=sys.stdout,
     )
 
@@ -49,10 +52,22 @@ def main(argv: list[str] | None = None) -> int:
     if not args.debug:
         logging.getLogger().setLevel(config.log_level)
 
+    # optionally also to a file, next to stdout
+    if config.log_dir:
+        try:
+            Path(config.log_dir).mkdir(parents=True, exist_ok=True)
+            handler = logging.FileHandler(Path(config.log_dir) / LOG_FILE)
+        except OSError as e:
+            log.error("log_dir: %s", e)
+            return 1
+        handler.setFormatter(logging.Formatter(LOG_FORMAT))
+        logging.getLogger().addHandler(handler)
+
     # bottom-up: sinks, router, source
     sinks = [StdoutSink() if args.dry_run else InfluxSink(config.influx)]
     router = Router(config.sensors)
     counters = Counters()
+    log.debug("subscriptions: %s", router.subscriptions())
     source = MqttSource(config.mqtt, router.subscriptions())
 
     # handlers only set the event; the main thread does the work

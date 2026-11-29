@@ -9,6 +9,10 @@
 # Must stay above the first [table]: anything below a header belongs to it.
 log_level = "INFO"
 
+# Optional. If set, logs also go to <log_dir>/mqtt_influx_bridge.log (the
+# directory is created if missing); stdout logging stays on either way.
+# log_dir = "/root/logs"
+
 [mqtt]
 host = "192.168.1.225"
 port = 1883

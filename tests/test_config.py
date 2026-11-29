@@ -417,3 +417,20 @@ def test_invalid_toml_is_a_config_error(clean_env, tmp_path):
     p.write_text("[mqtt\nhost = ")
     with pytest.raises(ConfigError, match="config.toml"):
         load_config(p)
+
+
+# --------------------------------------------------------------------------
+# log_dir
+# --------------------------------------------------------------------------
+
+def test_log_dir_defaults_to_none():
+    assert build_config(raw(), ENV).log_dir is None
+
+
+def test_log_dir_is_read():
+    assert build_config(raw(log_dir="/var/log/bridge"), ENV).log_dir == "/var/log/bridge"
+
+
+@pytest.mark.parametrize("bad", ["", 42])
+def test_log_dir_must_be_non_empty_string(bad):
+    assert "log_dir" in config_error(raw(log_dir=bad))
