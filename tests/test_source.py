@@ -75,6 +75,7 @@ def test_init_builds_a_paho_client_with_the_callbacks():
     assert isinstance(s.client, mqtt.Client)
     assert s.client.on_connect == s.on_connect
     assert s.client.on_disconnect == s.on_disconnect
+    assert s.client.on_connect_fail == s.on_connect_fail
     assert s.client.on_message == s.on_message
 
 
@@ -208,3 +209,9 @@ def test_whole_path_source_to_sink():
     assert r.fields == {"watertemperature": 21.5}
     assert r.tags == {"room": "techroom", "device": "1"}
     assert counters == Counters(messages_in=1, readings_out=1, decode_errors=0)
+
+
+def test_connect_fail_is_logged(caplog):
+    s = MqttSource(MqttConfig(host="broker", port=1883), {"t"})
+    s.on_connect_fail(s.client, None)
+    assert "cannot reach broker:1883" in caplog.text

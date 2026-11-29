@@ -22,7 +22,7 @@ log = logging.getLogger(__name__)
 class MqttSource:
     """Connects to the broker, subscribes, and passes every message on.
 
-    Everything is decided in __init__: the client is built, the three
+    Everything is decided in __init__: the client is built, the four
     callbacks are assigned and the reconnect backoff is set. start() and
     stop() only switch it on and off.
     """
@@ -40,6 +40,7 @@ class MqttSource:
         self.client: mqtt.Client = mqtt.Client(CallbackAPIVersion.VERSION2)
         self.client.on_connect = self.on_connect
         self.client.on_disconnect = self.on_disconnect
+        self.client.on_connect_fail = self.on_connect_fail
         self.client.on_message = self.on_message
         self.client.reconnect_delay_set(min_delay, max_delay)
 
@@ -67,6 +68,10 @@ class MqttSource:
             return
         log.info("connected to %s:%s: %s", self.config.host, self.config.port, reason_code)
         client.subscribe([(topic, 0) for topic in sorted(self.subscriptions)])
+
+    def on_connect_fail(self, client: mqtt.Client, userdata: Any) -> None:
+        """No TCP connection (host down, unreachable, refused). paho retries by itself."""
+        log.warning("cannot reach %s:%s, retrying", self.config.host, self.config.port)
 
     def on_disconnect(self, client: mqtt.Client, userdata: Any, flags: Any, reason_code: Any, properties: Any) -> None:
         """Log the reason code. paho reconnects by itself."""
