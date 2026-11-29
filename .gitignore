@@ -12,3 +12,4 @@ wheels/
 
 .idea
 influx.env
+.DS_Store
