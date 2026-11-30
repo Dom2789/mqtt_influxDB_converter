@@ -122,10 +122,12 @@ install -d -m 0755 /root/logs
 
 ### 6. Try it, then install and start the unit
 
-A dry run shows whether the config is valid and messages arrive (Ctrl-C to stop):
+A dry run shows whether the config is valid and messages arrive (Ctrl-C to stop).
+Outside systemd nothing loads the credentials, so source the env file first —
+in a subshell, so the token does not stay in your shell:
 
 ```bash
-.venv/bin/mqtt-influx-bridge --dry-run
+(set -a; . /etc/automation/influx.env; .venv/bin/mqtt-influx-bridge --dry-run)
 ```
 
 ```bash
