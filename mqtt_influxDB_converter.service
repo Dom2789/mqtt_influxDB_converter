@@ -1,5 +1,5 @@
 [Unit]
-Description=mqtt -> infuxDB
+Description=MQTT -> InfluxDB bridge
 After=network-online.target
 Wants=network-online.target
 
@@ -7,7 +7,7 @@ Wants=network-online.target
 User=root
 Group=root
 WorkingDirectory=/root/mqtt_influxDB_converter
-ExecStart=/root/mqtt_influxDB_converter/.venv/bin/python /root/mqtt_influxDB_converter/main.py
+ExecStart=/root/mqtt_influxDB_converter/.venv/bin/mqtt-influx-bridge --config /root/mqtt_influxDB_converter/config.toml
 EnvironmentFile=/etc/automation/influx.env
 NoNewPrivileges=true
 ProtectSystem=strict

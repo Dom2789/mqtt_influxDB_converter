@@ -49,6 +49,11 @@ tags        = { room = "techroom" }
 
 # The same probe type across a fleet: one block, with room and device read
 # off the topic rather than written out per device.
+#
+# WARNING: temp/+/+ also matches temp/techroom/1 from the block above. A
+# message is decoded by every block whose topic matches, so with both blocks
+# active each techroom reading is written twice (once without the device
+# tag). Keep only one of the two styles for a given topic.
 [[sensor]]
 name            = "techroom fleet"
 topic           = "temp/+/+"

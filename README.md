@@ -1,10 +1,9 @@
 # mqtt_influxDB_converter
 
-Subscribes to MQTT topics and writes the received values into an InfluxDB bucket.
-Runs as a long-lived systemd service on a Linux host.
-
-> Status: early development. `main.py` is still a stub loop; the deployment
-> scaffolding (config, env file, systemd unit) is in place and described below.
+Subscribes to MQTT topics, decodes the JSON payloads and writes the values into
+an InfluxDB v2 bucket. Which topics, fields and tags is configured in
+`config.toml` — adding a sensor needs no code. Runs as a long-lived systemd
+service on a Linux host.
 
 ## Requirements
 
@@ -17,13 +16,57 @@ Runs as a long-lived systemd service on a Linux host.
 
 | Path                              | Purpose |
 |-----------------------------------| --- |
-| `main.py`                         | Entry point started by the systemd unit |
-| `src/_lib/ConfigToml.py`          | Read-only `Mapping` wrapper around a TOML config file |
-| `src/_lib/logger.py`              | `setup_logging()` — file logging, optional date suffix, debug level |
-| `config.toml`                     | Application configuration (non-secret) |
+| `mqtt_influx_bridge/`             | The application (`mqtt-influx-bridge` command) |
+| `tests/`                          | pytest suite; needs no broker or database |
+| `config.toml.example`             | Annotated configuration template, copied to `config.toml` |
 | `influx.env.example`              | Template for the InfluxDB credentials, deployed to `/etc/automation/influx.env` |
 | `mqtt_influxDB_converter.service` | systemd unit |
+| `example_messages/`               | Real payloads, for reference when writing `[[sensor]]` blocks |
+| `docs/ARCHITECTURE.md`            | Design and the reasoning behind it |
 | `pyproject.toml` / `uv.lock`      | Project metadata and locked dependencies |
+
+## Configuration
+
+Two sources, kept apart so secrets are never committed:
+
+- **`config.toml`** — non-secret settings. Not tracked by git; start from
+  `config.toml.example`, whose comments explain every key:
+  - `log_level` (optional, default `INFO`) and `log_dir` (optional, see [Logging](#logging))
+  - `[mqtt]` — `host`, `port`
+  - `[influx]` (optional) — `batch_size`, `flush_interval_ms`
+  - `[[sensor]]` — one block per topic filter: `topic` (wildcards allowed),
+    `measurement`, `fields` (Influx field → JSON key, dotted for nested),
+    `cast`, `tags`, `tags_from_topic`
+- **Environment** — the InfluxDB credentials:
+
+  | Variable | Description | Example |
+  | --- | --- | --- |
+  | `INFLUX_URL` | Base URL of the InfluxDB instance | `http://192.168.1.10:8086` |
+  | `INFLUX_TOKEN` | API token with write access to the bucket | `abc123...` |
+  | `INFLUX_ORG` | InfluxDB organisation | `homelab` |
+  | `INFLUX_BUCKET` | Target bucket | `telemetry` |
+
+The config is validated at startup; any problem is logged as `config: …` and
+the process exits with code 1.
+
+### Command line
+
+```
+mqtt-influx-bridge [--config PATH] [--dry-run] [--debug]
+```
+
+| Option | Effect |
+| --- | --- |
+| `--config PATH` | Config file, default `config.toml` in the current directory |
+| `--dry-run` | Print readings to stdout instead of writing to InfluxDB |
+| `--debug` | Log at `DEBUG`, overriding `log_level` |
+
+### Logging
+
+Logs always go to stdout, so under systemd they land in the journal. If
+`log_dir` is set, they also go to `<log_dir>/mqtt_influx_bridge.log`, rotated at
+midnight with the last 30 kept. Once an hour the message/reading/error counts
+of that hour are logged; on shutdown the totals.
 
 ## Deployment
 
@@ -40,53 +83,50 @@ cd /root/mqtt_influxDB_converter
 
 ### 2. Create the virtual environment
 
-The unit runs the interpreter from the project-local `.venv`, so it has to
-exist at `/root/mqtt_influxDB_converter/.venv`:
+The unit runs `mqtt-influx-bridge` from the project-local `.venv`:
 
 ```bash
 uv sync
+/root/mqtt_influxDB_converter/.venv/bin/mqtt-influx-bridge --help
 ```
 
-Verify it:
+### 3. Write the configuration
 
 ```bash
-/root/mqtt_influxDB_converter/.venv/bin/python --version
+cp config.toml.example config.toml
+$EDITOR config.toml
 ```
 
-### 3. Provide the InfluxDB credentials
+To log to a file as well, set `log_dir = "/root/logs"` — the unit runs with
+`ProtectSystem=strict`, and that is the one writable path.
 
-The unit loads its secrets from `/etc/automation/influx.env` — outside the
-repository, so tokens are never committed. Use `influx.env.example` as the template:
+### 4. Provide the InfluxDB credentials
 
 ```bash
 install -d -m 0750 /etc/automation
-install -m 0600 influx.env.example /etc/automation/influx.env.example
-$EDITOR /etc/automation/influx.env.example
+install -m 0600 influx.env.example /etc/automation/influx.env
+$EDITOR /etc/automation/influx.env
 ```
-
-Keys expected by the service:
-
-| Variable | Description | Example |
-| --- | --- | --- |
-| `INFLUX_URL` | Base URL of the InfluxDB instance | `http://192.168.1.10:8086` |
-| `INFLUX_TOKEN` | API token with write access to the bucket | `abc123...` |
-| `INFLUX_ORG` | InfluxDB organisation | `homelab` |
-| `INFLUX_BUCKET` | Target bucket | `telemetry` |
 
 Format is systemd `EnvironmentFile` syntax: one `KEY=value` per line, no
 `export`, no quoting unless the value really contains the quotes.
 
-### 4. Create the log directory
+### 5. Create the log directory
 
-`setup_logging()` writes to a file, and the unit runs with
-`ProtectSystem=strict`, so the only writable location is the one listed in
-`ReadWritePaths`:
+Needed even without `log_dir`: systemd refuses to start a unit whose
+`ReadWritePaths` entry does not exist.
 
 ```bash
 install -d -m 0755 /root/logs
 ```
 
-### 5. Install and start the unit
+### 6. Try it, then install and start the unit
+
+A dry run shows whether the config is valid and messages arrive (Ctrl-C to stop):
+
+```bash
+.venv/bin/mqtt-influx-bridge --dry-run
+```
 
 ```bash
 cp mqtt_influxDB_converter.service /etc/systemd/system/
@@ -94,12 +134,11 @@ systemctl daemon-reload
 systemctl enable --now mqtt_influxDB_converter.service
 ```
 
-### 6. Check that it is running
+### 7. Check that it is running
 
 ```bash
 systemctl status mqtt_influxDB_converter.service
 journalctl -u mqtt_influxDB_converter.service -f
-tail -f /root/logs/*.log
 ```
 
 ## The systemd unit explained
@@ -118,13 +157,14 @@ both the broker and InfluxDB.
 User=root
 Group=root
 WorkingDirectory=/root/mqtt_influxDB_converter
-ExecStart=/root/mqtt_influxDB_converter/.venv/bin/python /root/mqtt_influxDB_converter/main.py
+ExecStart=/root/mqtt_influxDB_converter/.venv/bin/mqtt-influx-bridge --config /root/mqtt_influxDB_converter/config.toml
 EnvironmentFile=/etc/automation/influx.env
 ```
 
-The venv interpreter is invoked directly, so no shell or activation step is
-involved. `EnvironmentFile` injects the InfluxDB variables into the process
-environment.
+The venv's console script is invoked directly, so no shell or activation step
+is involved. `EnvironmentFile` injects the InfluxDB variables into the process
+environment. On `systemctl stop` the service gets SIGTERM, flushes pending
+points to InfluxDB and exits cleanly.
 
 Hardening:
 
@@ -152,7 +192,8 @@ systemctl restart mqtt_influxDB_converter.service
 ```
 
 If the unit file itself changed, copy it over and `systemctl daemon-reload`
-before restarting.
+before restarting. Compare `config.toml` against `config.toml.example` for new
+options.
 
 ## Uninstalling
 
@@ -161,7 +202,7 @@ systemctl disable --now mqtt_influxDB_converter.service
 rm /etc/systemd/system/mqtt_influxDB_converter.service
 systemctl daemon-reload
 rm -rf /root/mqtt_influxDB_converter
-rm /etc/automation/influx.env.example            # removes the credentials
+rm /etc/automation/influx.env            # removes the credentials
 ```
 
 ## Troubleshooting
@@ -169,24 +210,32 @@ rm /etc/automation/influx.env.example            # removes the credentials
 | Symptom | Likely cause |
 | --- | --- |
 | `status=203/EXEC` | `.venv` missing or `ExecStart` path wrong — run `uv sync` in `WorkingDirectory` |
+| `status=226/NAMESPACE` | A `ReadWritePaths` directory does not exist — create `/root/logs` |
 | `Failed to load environment files` | `/etc/automation/influx.env` missing or unreadable by root |
-| `PermissionError` on the log file | Log directory missing, or its path is not covered by `ReadWritePaths` |
-| Service restarts in a loop every 5 s | Crash on startup; read the traceback with `journalctl -u mqtt_influxDB_converter.service` |
+| `config: …` in the journal, restart loop every 5 s | Invalid `config.toml` or missing `INFLUX_*` variable — the message names the key |
+| `dropped message on <topic>: …` | A payload did not match its `[[sensor]]` block; the message is skipped, the service keeps running |
 | Config or token changes have no effect | The process reads them at startup only — restart the service |
 
 ## Local development
 
 ```bash
 uv sync
-uv run main.py
+cp config.toml.example config.toml       # then point [mqtt] at your broker
+uv run mqtt-influx-bridge --dry-run --debug
 ```
 
-For a local run, export the `INFLUX_*` variables in your shell (or source the
-env file) instead of relying on systemd:
+`--dry-run` still validates the credentials, so export the `INFLUX_*`
+variables first (any non-empty values do for a dry run):
 
 ```bash
-set -a && . ./influx.env.example && set +a
-uv run main.py
+cp influx.env.example influx.env         # git-ignored; edit as needed
+set -a && . ./influx.env && set +a
+```
+
+Run the tests:
+
+```bash
+uv run pytest
 ```
 
 ## License
